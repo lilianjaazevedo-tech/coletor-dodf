@@ -1,6 +1,8 @@
 import fs from 'node:fs/promises';
 import path from 'node:path';
 import pdf from 'pdf-parse';
+import crypto from 'node:crypto';
+import { isOfficial, looksLikePdf, validateFirstPage } from './official-dodf.js';
 
 const TZ = 'America/Sao_Paulo';
 const DAY = process.env.DODF_DATE || new Intl.DateTimeFormat('en-CA', {
@@ -11,16 +13,11 @@ const outDir = path.resolve('output', DAY);
 const reportPath = path.join(outDir, 'report.json');
 const statusPath = path.join(outDir, 'status.txt');
 
-function normalize(s='') {
-  return s.replace(/\s+/g, ' ').trim();
-}
-function ascii(s='') {
-  return normalize(s).normalize('NFD').replace(/[\u0300-\u036f]/g, '').toUpperCase();
-}
-
-const expectedDate = ascii(new Intl.DateTimeFormat('pt-BR', {
+const expectedDate = new Intl.DateTimeFormat('pt-BR', {
   timeZone: TZ, day: 'numeric', month: 'long', year: 'numeric'
-}).format(new Date(`${DAY}T12:00:00-03:00`)));
+}).format(new Date(`${DAY}T12:00:00-03:00`));
+const report = JSON.parse(await fs.readFile(reportPath, 'utf8'));
+const byName = new Map((report.validated || []).map(entry => [path.basename(entry.file), entry]));
 
 let names = [];
 try {
@@ -37,29 +34,18 @@ for (const name of pdfNames) {
   const full = path.join(outDir, name);
   try {
     const buf = await fs.readFile(full);
+    const logged = byName.get(name);
+    const digest = crypto.createHash('sha256').update(buf).digest('hex');
+    if (!looksLikePdf(buf) || !isOfficial(logged?.url) || digest !== logged.sha256) {
+      throw new Error('PDF sem correspondência com o arquivo oficial registrado na coleta');
+    }
     const parsed = await pdf(buf, { max: 1 });
-    const raw = normalize(parsed.text || '');
-    const a = ascii(raw);
-    const headerZone = a.slice(0, 1400);
-
-    const dateMatch = headerZone.match(/BRASILIA\s*-\s*DF,\s*[^,]{2,40},\s*(\d{1,2}\s+DE\s+[A-Z]+\s+DE\s+\d{4})/);
-    const headerDate = dateMatch ? ascii(dateMatch[1]) : null;
-    const editionMatch = headerZone.match(/\bANO\s+[A-Z0-9]+\s+EDICAO\s+(?:N\s*(?:O|º|°|\.)?\s*)?(\d{1,4})\b/)
-      || headerZone.match(/\bEDICAO\s+(?:N\s*(?:O|º|°|\.)?\s*)?(\d{1,4})\b/);
-
-    const exactDate = headerDate === expectedDate;
-    const headerOK = Boolean(editionMatch) && /\bBRASILIA\s*-\s*DF\b/.test(headerZone);
-
-    if (exactDate && headerOK) {
-      kept.push({
-        name,
-        pages: parsed.numpages,
-        edition: editionMatch[1],
-        headerDate,
-        firstPageStart: raw.slice(0, 500)
-      });
+    const result = validateFirstPage(parsed.text || '', expectedDate);
+    if (result.dateOK && result.headerOK && result.officialFooterOK && result.edition === logged.edition &&
+        result.type === logged.type && parsed.numpages > 0 && parsed.numrender === 1) {
+      kept.push({ name, pages: parsed.numpages, edition: result.edition, ...result.evidence });
     } else {
-      removed.push({ name, headerDate, expectedDate, edition: editionMatch?.[1] || null });
+      removed.push({ name, ...result.evidence, edition: result.edition });
       await fs.unlink(full);
     }
   } catch (e) {
@@ -67,11 +53,6 @@ for (const name of pdfNames) {
     await fs.unlink(full).catch(() => {});
   }
 }
-
-let report = {};
-try {
-  report = JSON.parse(await fs.readFile(reportPath, 'utf8'));
-} catch {}
 
 const keptSet = new Set(kept.map(x => x.name));
 if (Array.isArray(report.validated)) {
@@ -83,12 +64,14 @@ report.postValidation = {
   kept,
   removed
 };
-report.status = kept.length
+const complete = kept.length > 0 && kept.length === byName.size && !report.coverage?.pendingFiles?.length;
+report.status = complete
   ? 'OBTIDO E VALIDADO'
+  : kept.length ? 'COLETA PARCIAL — há PDFs pendentes na pós-validação'
   : 'COLETA AUTOMÁTICA NÃO VALIDADA — não foi possível obter o arquivo pelos canais acessíveis nesta execução';
 
 await fs.writeFile(reportPath, JSON.stringify(report, null, 2));
 await fs.writeFile(statusPath, `${report.status}\n`);
 
 console.log(JSON.stringify({ date: DAY, expectedDate, status: report.status, kept, removed }, null, 2));
-if (!kept.length) process.exitCode = 2;
+if (!complete) process.exitCode = 2;

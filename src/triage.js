@@ -2,6 +2,7 @@ import fs from 'node:fs/promises';
 import path from 'node:path';
 import crypto from 'node:crypto';
 import pdf from 'pdf-parse';
+import { hasExplicitSedetReferral, publicationHeading } from './organ-heading.js';
 
 const TZ = 'America/Sao_Paulo';
 const DAY = process.env.DODF_DATE || new Intl.DateTimeFormat('en-CA', {
@@ -160,20 +161,9 @@ const WATCHED_NAMES = [
   ['MONISE CARRIJO FERNANDES DA FONSECA',null]
 ];
 function compact(s='') {return ascii(s).replace(/[^A-Z0-9]/g,'');}
-function majorHeading(lines,i) {
-  const line=ascii(lines[i]||'');
-  const joined=compact(lines.slice(i,i+3).join(' '));
-  // Reconhecer somente cabeçalhos de órgão, jamais menções no corpo do ato.
-  if (/^SECRETARIA\s+DE\s+ESTADO\b|^SECRETARIADEESTADO/.test(line)) {
-    const sedet=joined.includes('SECRETARIADEESTADODEDESENVOLVIMENTOECONOMICOTRABALHOERENDA');
-    return sedet?'SEDET':'OUTRO';
-  }
-  if (/^(SERVICO\s+DE\s+LIMPEZA\s+URBANA|CONTROLADORIA|DEFENSORIA\s+PUBLICA|PROCURADORIA.GERAL|TRIBUNAL\s+DE\s+CONTAS|COMPANHIA\s+IMOBILIARIA|CAMARA\s+LEGISLATIVA|POLICIA\s+CIVIL|CORPO\s+DE\s+BOMBEIROS|INEDITORIAL)$/.test(line)) return 'OUTRO';
-  return null;
-}
 function titleIsAct(line='') {
   const a=ascii(line);
-  return /^(?:PORTARIA\b|ORDEM\s+DE\s+SERVICO\b|EXTRATO\s+(?:DO|DA|DE)\b|AVISO\s+(?:DE|DO)\b|EDITAL\b|PREGAO\s+ELETRONICO\b|CONCORRENCIA\s+ELETRONICA\b|RETIFICACAO\b|DESPACHO\b|DECRETO\b|LEI\s+N\b|RESOLUCAO\b|INSTRUCAO\s+NORMATIVA\b|TERMO\s+DE\b|COMUNICADO\b|CONTRATO\s+N\b)/.test(a);
+  return a === 'CONVOCACAO' || /^(?:PORTARIA\b|ORDEM\s+DE\s+SERVICO\b|EXTRATO\s+(?:DO|DA|DE)\b|AVISO\s+(?:DE|DO)\b|EDITAL\b|PREGAO\s+ELETRONICO\b|CONCORRENCIA\s+ELETRONICA\b|RETIFICACAO\b|DESPACHO\b|DECRETO\b|LEI\s+N\b|RESOLUCAO\b|INSTRUCAO\s+NORMATIVA\b|TERMO\s+DE\b|COMUNICADO\b|CONTRATO\s+N\b)/.test(a);
 }
 function isNewSection(line='') {return /^SE[CÇ][AÃ]O\s+(I|II|III)\s*$/.test(line.trim().toUpperCase());}
 function exactTitle(lines,i) {
@@ -246,11 +236,13 @@ for(const pdfName of pdfNames) {
       }
       // Escopo do ato é o último cabeçalho de órgão anterior NA MESMA COLUNA
       // (ou o escopo já estabelecido na sequência editorial), nunca o conteúdo do seu corpo.
-      const currentBefore=currentOrgan;
       const atLine=[];
       for(let i=0;i<lines.length;i++){
-        if(isNewSection(lines[i])) currentSection=lines[i].trim().toUpperCase();
-        const heading=majorHeading(lines,i);
+        if(isNewSection(lines[i])) {
+          currentSection=lines[i].trim().toUpperCase();
+          currentOrgan='DESCONHECIDO';
+        }
+        const heading=publicationHeading(lines,i);
         if(heading){currentOrgan=heading;if(heading==='SEDET') sedetHeads.push({page:pageNo,column:ci+1,line:i});}
         atLine.push({scope:currentOrgan,section:currentSection,major:Boolean(heading)});
       }
@@ -272,6 +264,26 @@ for(const pdfName of pdfNames) {
             primaryResponsible:primaryResponsible(seg),objectiveAction:typeAction(act,cls),
             classification:cls,confidence:'CONFERÊNCIA AUTOMÁTICA POR COLUNA E CABEÇALHO',
             exactNameOccurrence:false,sourceColumn:ci+1});
+        } else if(scope==='CONSELHO_TRABALHO' && ascii(act)==='CONVOCACAO'){
+          findings.push({date:DAY,edition,type,section:atLine[start].section,page:pageNo,
+            organUnit:'Conselho de Trabalho, Emprego e Renda',act,processSEI:processes(seg),
+            matchedTerms:['Conselho de Trabalho, Emprego e Renda'],summary:faithful(seg),
+            legalImpact:'Convocação dos membros do colegiado conforme a publicação.',
+            deadline:deadline(seg),primaryResponsible:'Conselho de Trabalho, Emprego e Renda',
+            objectiveAction:'Acompanhar a reunião e a pauta publicada.',
+            classification:'ACOMPANHAMENTO JUSTIFICADO',confidence:'REVISÃO JURÍDICA NECESSÁRIA',
+            exactNameOccurrence:false,sourceColumn:ci+1});
+        } else if(scope==='OUTRO' && hasExplicitSedetReferral(ascii(seg))){
+          const decision=ascii(seg).match(/\bDECISAO\s+N[º°O.]?\s*(\d+\/\d{4}(?:-[A-Z]+)?)/)?.[1];
+          const identifiedAct=decision ? act+' — DECISÃO Nº '+decision : act;
+          findings.push({date:DAY,edition,type,section:atLine[start].section,page:pageNo,
+            organUnit:'Ato de outro órgão com encaminhamento à SEDET',act:identifiedAct,processSEI:processes(seg),
+            matchedTerms:['SEDET'],summary:faithful(seg),
+            legalImpact:'O ato prevê a apresentação de documento à SEDET. Conferir destinatário, prazo e participação da unidade competente.',
+            deadline:deadline(seg),primaryResponsible:'Unidade competente para receber o documento',
+            objectiveAction:'Conferir a íntegra do ato e acompanhar o encaminhamento publicado.',
+            classification:'ACOMPANHAMENTO JUSTIFICADO',confidence:'REVISÃO JURÍDICA NECESSÁRIA',
+            exactNameOccurrence:false,sourceColumn:ci+1});
         } else if(/^(DECRETO|LEI)\b/.test(ascii(act)) && broadNorm(seg)){
           findings.push({date:DAY,edition,type,section:atLine[start].section,page:pageNo,
             organUnit:'Norma geral distrital',act,processSEI:processes(seg),
@@ -291,7 +303,7 @@ for(const pdfName of pdfNames) {
     const lines=(columns[Number(head.page)-1][head.column-1]||'').split(/\n+/).map(flat).filter(Boolean);
     let count=0;
     for(let k=head.line+1;k<lines.length;k++){
-      if(majorHeading(lines,k))break;
+      if(isNewSection(lines[k])||publicationHeading(lines,k))break;
       if(titleIsAct(lines[k]))count++;
     }
     const checked=checkList.filter(c=>c.edition===edition&&c.page===head.page&&c.column===head.column).length;
