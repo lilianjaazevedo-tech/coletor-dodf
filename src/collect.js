@@ -3,6 +3,7 @@ import path from 'node:path';
 import crypto from 'node:crypto';
 import { chromium } from 'playwright';
 import pdf from 'pdf-parse';
+import { load } from 'cheerio';
 import { describeError, isOfficial, looksLikePdf, officialFetch, portalCatalog, sinjCatalog, validateFirstPage } from './official-dodf.js';
 
 const TZ = 'America/Sao_Paulo';
@@ -137,6 +138,40 @@ async function validateCandidates() {
 }
 await validateCandidates();
 
+ // Contingência de DESCOBERTA de URLs: índice independente, nunca fonte de validação.
+ // Não é enviado nenhum nome monitorado ao índice; apenas a página pública é consultada.
+async function discoverIndependentIndex() {
+  const indexUrl = 'https://changelogbrasil.com/df/diario-oficial';
+  const months = ['jan','fev','mar','abr','mai','jun','jul','ago','set','out','nov','dez'];
+  const month = months[Number(mm)-1];
+  const datePattern = new RegExp('0?' + Number(dd) + '\\s+de\\s+' + month + '[a-z.]*\\s+de\\s+' + yyyy, 'i');
+  try {
+    const response = await fetch(indexUrl, { signal: AbortSignal.timeout(20000), redirect: 'error' });
+    if (!response.ok) throw new Error('HTTP ' + response.status);
+    const $ = load(await response.text());
+    let count = 0;
+    $('a[href]').each((_, el) => {
+      const u = abs(indexUrl, $(el).attr('href'));
+      if (!u || !isOfficial(u) || !isPotentialDocument(u)) return;
+      const row = $(el).closest('li');
+      const context = row.length ? row.text() : $(el).parent().text();
+      if (!datePattern.test(context.normalize('NFD').replace(/[\\u0300-\\u036f]/g, ''))) return;
+      const before = report.candidates.length;
+      addCandidate(u, 'indice-independente-apenas-descoberta');
+      count += report.candidates.length - before;
+    });
+    addRoute('Índice independente — apenas descoberta', indexUrl, count ? 'URLS OFICIAIS CANDIDATAS' : 'SEM URL NOVA PARA A DATA', 'candidatos-novos=' + count);
+  } catch (e) {
+    addRoute('Índice independente — apenas descoberta', indexUrl, 'FALHA_DO_CANAL', describeError(e));
+  }
+}
+
+// Consultar também quando um catálogo oficial falhar ou não listar arquivos.
+if (!report.validated.length || report.coverage.catalogs.some(c => !c.consulted || !c.files?.length) || [...inventory].some(f => !recovered.has(f))) {
+  await discoverIndependentIndex();
+  await validateCandidates();
+}
+
 async function discoverFallbacks() {
   const portal = 'https://www.dodf.df.gov.br/dodf/jornal/diario?data=' + Date.parse(`${DAY}T00:00:00-03:00`) / 1000;
   let browser;
@@ -219,10 +254,12 @@ if (!report.validated.length || [...inventory].some(file => !recovered.has(file)
   await validateCandidates();
 }
 report.coverage.pendingFiles = [...inventory].filter(file => !recovered.has(file));
+report.coverage.catalogsComplete = report.coverage.catalogs.every(c => c.consulted && c.files?.length > 0);
+report.coverage.complete = report.coverage.catalogsComplete && !report.coverage.pendingFiles.length && report.validated.length > 0;
 if (report.validated.length) {
-  report.status = report.coverage.pendingFiles.length
-    ? 'COLETA PARCIAL — há PDFs listados pendentes de recuperação ou validação'
-    : 'OBTIDO E VALIDADO';
+  report.status = report.coverage.complete
+    ? 'OBTIDO E VALIDADO'
+    : 'COLETA PARCIAL — PDF oficial recuperado; abrangência dos catálogos ou arquivos pendente';
 }
 report.finishedAt = new Date().toISOString();
 await fs.writeFile(path.join(outDir, 'report.json'), JSON.stringify(report, null, 2));
