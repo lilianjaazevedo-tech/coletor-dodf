@@ -45,6 +45,9 @@ jobs:
       - name: Instalar dependências
         run: npm install
 
+      - name: Executar testes de regressão
+        run: node --test test/*.test.js
+
       - name: Instalar Chromium
         run: npx playwright install --with-deps chromium
 
@@ -69,17 +72,34 @@ jobs:
         shell: bash
         run: |
           ok=0
+          partial=0
+          best=$(mktemp -d)
           for tentativa in 1 2 3; do
             echo "Tentativa $tentativa/3 — data $DODF_DATE"
             rm -rf "output/$DODF_DATE"
             mkdir -p "output/$DODF_DATE"
-            if npm run collect && node src/verify-output.js; then
-              ok=1
-              break
+            npm run collect || true
+            if [ -f "output/$DODF_DATE/report.json" ]; then
+              if node src/verify-output.js; then
+                ok=1
+                break
+              fi
+              if compgen -G "output/$DODF_DATE/*.pdf" > /dev/null; then
+                count=$(find "output/$DODF_DATE" -name '*.pdf' | wc -l)
+                if [ "$count" -ge "$partial" ]; then
+                  partial=$count
+                  rm -rf "$best/snapshot"
+                  cp -a "output/$DODF_DATE" "$best/snapshot"
+                fi
+              fi
             fi
             if [ "$tentativa" -lt 3 ]; then sleep $((tentativa * 45)); fi
           done
-          if [ "$ok" -ne 1 ]; then
+          if [ "$ok" -ne 1 ] && [ "$partial" -gt 0 ]; then
+            rm -rf "output/$DODF_DATE"
+            cp -a "$best/snapshot" "output/$DODF_DATE"
+            echo 'COLETA PARCIAL — documentos oficiais preservados para triagem; cobertura não certificada'
+          elif [ "$ok" -ne 1 ]; then
             echo "COLETA AUTOMÁTICA NÃO VALIDADA — não foi possível obter o arquivo pelos canais acessíveis nesta execução"
             exit 1
           fi
@@ -99,6 +119,13 @@ jobs:
       - name: Gerar boletim diário e delta sem presunção de auditoria humana
         id: delivery
         run: node src/delivery-gate.js
+
+      - name: Sinalizar cobertura incompleta após preservar a triagem
+        run: |
+          if ! grep -qx 'OBTIDO E VALIDADO' "output/$DODF_DATE/status.txt"; then
+            echo 'Cobertura incompleta; revisar os documentos recuperados e as pendências.'
+            exit 1
+          fi
 
       - name: Salvar controle de duplicidades do dia
         if: steps.delivery.outcome == 'success'
