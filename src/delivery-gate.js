@@ -30,13 +30,15 @@ const automaticOK=sourceOK && secondPassOK && !(triage.parseErrors||[]).length &
 const fingerprints=[...new Set(findings.map(f=>sha(identity(f))))];
 const prevSeen=new Set(previous.date===DAY?(previous.fingerprints||[]):[]);
 const newFindings=findings.filter(f=>!prevSeen.has(sha(identity(f))));
-const status=!sourceOK?'COLETA AUTOMÁTICA NÃO VALIDADA':
+const status=!sourceOK?(docs.length?'COLETA PARCIAL — documentos oficiais recuperados; cobertura e auditoria jurídica pendentes':'COLETA AUTOMÁTICA NÃO VALIDADA'):
   automaticOK?'TRIAGEM AUTOMÁTICA CONCLUÍDA — AUDITORIA JURÍDICA HUMANA PENDENTE':
   'TRIAGEM NÃO VALIDADA';
 const reportMode=hour===8?'CONSOLIDADO 8H (CANDIDATO)':
   hour>=15?'RECONFERÊNCIA 15H (SOMENTE NOVOS)':
   [6,7,9,10,11,12].includes(hour)?'CONTINGÊNCIA SILENCIOSA':'EXECUÇÃO AVULSA';
-const candidates=reportMode.includes('SOMENTE NOVOS') || reportMode==='CONTINGÊNCIA SILENCIOSA'?newFindings:findings;
+// Candidatos automáticos anteriores não equivalem a atos juridicamente publicados.
+// Encaminhar o universo recuperado à revisão; o delta é apenas informativo.
+const candidates=findings;
 const readyToNotify=false; // Não afirmar revisão humana, não enviar alertas externos.
 const payload={
   date:DAY,generatedAt:now.toISOString(),timezone:TZ,mode:reportMode,status,
