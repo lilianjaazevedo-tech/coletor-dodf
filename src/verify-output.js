@@ -64,7 +64,7 @@ report.postValidation = {
   kept,
   removed
 };
-const complete = kept.length > 0 && kept.length === byName.size && !report.coverage?.pendingFiles?.length;
+const complete = kept.length > 0 && kept.length === byName.size && report.coverage?.complete === true && !report.coverage?.pendingFiles?.length;
 report.status = complete
   ? 'OBTIDO E VALIDADO'
   : kept.length ? 'COLETA PARCIAL — há PDFs pendentes na pós-validação'
