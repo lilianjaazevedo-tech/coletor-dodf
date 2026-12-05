@@ -21,7 +21,8 @@ const watched=[
  'ELISANDRA BORGES DOS SANTOS','FRANCINEIDE DOMINGOS DE ALMEIDA',
  'JAILTON LACERDA DE SOUSA NASCIMENTO','LAILA KESYA TAVARES DE LIMA',
  'MARIA HELOISA SANTOS BELLOTI','PABLO JOSE LOPES LEAL',
- 'THAMYRES DA COSTA FRANCA','MONISE CARRIJO FERNANDES DA FONSECA'
+ 'THAMYRES DA COSTA FRANCA','MONISE CARRIJO FERNANDES DA FONSECA',
+ 'ROBERIO BANDEIRA DE NEGREIROS FILHO'
 ];
 const verbs=/\b(?:NOMEAR|EXONERAR|DISPENSAR|DESIGNAR|TORNAR SEM EFEITO|CESSAO|CEDER|PRORROGAR A CESSAO)\b/g;
 const sedetName='SECRETARIADEESTADODEDESENVOLVIMENTOECONOMICOTRABALHOERENDA';
@@ -51,7 +52,9 @@ for(const filename of pdfNames){
    for(const row of nameAudit){
      const variants=row.name==='RODNEY FERNANDES DA FONSECA'
       ?[row.name,'RODNEY FERNADES DA FONSECA']:[row.name];
-     if(variants.some(v=>dense.includes(compact(v)))){
+     const shortMatch=row.name==='ROBERIO BANDEIRA DE NEGREIROS FILHO'
+      && /\bROBERIO NEGREIROS\b/.test(text);
+     if(shortMatch||variants.some(v=>dense.includes(compact(v)))){
        row.pages.push(pageNo);nominalMatches.push(row.name);
      }
    }

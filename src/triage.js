@@ -158,7 +158,8 @@ const WATCHED_NAMES = [
   ['MARIA HELOISA SANTOS BELLOTI','0284246-7'],
   ['PABLO JOSE LOPES LEAL','02749874'],
   ['THAMYRES DA COSTA FRANCA','02880059'],
-  ['MONISE CARRIJO FERNANDES DA FONSECA',null]
+  ['MONISE CARRIJO FERNANDES DA FONSECA',null],
+  ['ROBERIO BANDEIRA DE NEGREIROS FILHO',null]
 ];
 function compact(s='') {return ascii(s).replace(/[^A-Z0-9]/g,'');}
 function titleIsAct(line='') {
@@ -221,17 +222,23 @@ for(const pdfName of pdfNames) {
       const lines=raw.split(/\n+/).map(flat).filter(Boolean);
       for(const item of nominalAudit){
         const all=compact(raw),needle=compact(item.name);
-        const count=all.split(needle).length-1;
+        const exactCount=all.split(needle).length-1;
+        // O nome parlamentar aponta a mesma linha de auditoria, mas não comprova identidade.
+        const shortCount=item.name==='ROBERIO BANDEIRA DE NEGREIROS FILHO'
+          ? [...ascii(raw).matchAll(/\bROBERIO NEGREIROS\b/g)].length : 0;
+        const count=exactCount+shortCount;
         if(count>0){
           item.occurrences+=count;
           item.pages.push(pageNo);
-          const pos=all.indexOf(needle);
+          const terms=[...(exactCount?[item.name]:[]),...(shortCount?['ROBERIO NEGREIROS']:[])];
           matchedNames.push({date:DAY,edition,type,section:currentSection,page:pageNo,
             organUnit:'Ocorrência nominal em documento do DODF',act:'MENÇÃO NOMINAL: '+item.name,
-            processSEI:[],matchedTerms:[item.name],summary:'Pesquisa nominal confirmou '+item.name+' na página '+pageNo+'. Conferir o ato antes de atribuir efeitos jurídicos.',
-            legalImpact:'Menção comprovada, sem presunção do teor ou efeito do ato.',
+            processSEI:[],matchedTerms:terms,summary:exactCount
+              ? 'Pesquisa nominal encontrou '+item.name+' na página '+pageNo+'. Conferir o ato antes de atribuir efeitos jurídicos.'
+              : 'Pesquisa nominal encontrou o nome parlamentar ROBERIO NEGREIROS na página '+pageNo+'. Conferir identidade e ato.',
+            legalImpact:exactCount?'Menção textual, sem presunção do teor ou efeito do ato.':'Menção abreviada, sem confirmação automática da identidade.',
             deadline:'Não identificado no ato',primaryResponsible:'Unidade competente indicada na publicação',
-            objectiveAction:'Verificar o ato nominal na página e conferir o contexto.',classification:'ACOMPANHAMENTO JUSTIFICADO',confidence:'VERIFICAÇÃO AUTOMÁTICA',exactNameOccurrence:true,nominalName:item.name});
+            objectiveAction:'Verificar o ato nominal na página e conferir o contexto.',classification:'ACOMPANHAMENTO JUSTIFICADO',confidence:'VERIFICAÇÃO AUTOMÁTICA',exactNameOccurrence:exactCount>0,nominalName:item.name});
         }
       }
       // Escopo do ato é o último cabeçalho de órgão anterior NA MESMA COLUNA
